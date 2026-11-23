@@ -96,3 +96,13 @@ All of these are switched on and managed from **Admin → Grow** and **Admin →
 | 🎯 Guess the Price | Admin → Grow | Product hidden from the shop until the reveal hour; closest guess wins |
 | 👯 Drop Squad | Admin → Grow | After paying, customers share a squad code; when the squad fills, refund the cashback in Razorpay and tap "Mark cashback paid" |
 | 🏷️ Coupons | Admin → Grow | % or ₹ off, minimum bag, expiry; never on flash/look prices, never below seller cost |
+
+## 📲 Products from the WhatsApp bot (Nov 2026)
+
+Admin → Products → "Products from your WhatsApp bot". Paste the bot's website feed link (`https://….supabase.co/functions/v1/whatsapp?feed=…`), turn it on.
+
+- Every 15 minutes (when someone visits the shop) or on "Check now", Snazzify reads the feed (`lib/bot.js`).
+- Seller price = feed price − bot margin (default ₹100); shop price = (seller price + shipping) × 2, ending in 9. Shipping per piece is a setting (default ₹100).
+- Name, category (guessed from words like saree/kurti/earring/bag), sizes, details and photos are filled in. Photos are served through `/img/b/<id>.jpg` so the feed link stays private.
+- Products with a name, price and photo go live at once (if auto-publish is on); others are hidden under the "📲 To review" filter until you fix them and untick "Hide from the shop".
+- If a product disappears from the feed (sold out / removed by the supplier), it is hidden on Snazzify automatically. Products you edited are never overwritten. Deleted products don't come back.

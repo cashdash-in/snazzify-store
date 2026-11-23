@@ -48,6 +48,20 @@ export async function onRequestPost({ request, env }) {
     if (g.on && (!g.pid || !g.day)) return json({ error: 'Pick a product and a day first.' }, 400);
     s.guess = g;
   }
+  if (b.bot && typeof b.bot === 'object') {
+    const o = { on: false, feed: '', margin: 100, ship: 100, autoPublish: true, ...(s.bot || {}) };
+    if (typeof b.bot.on === 'boolean') o.on = b.bot.on;
+    if (typeof b.bot.autoPublish === 'boolean') o.autoPublish = b.bot.autoPublish;
+    if ('feed' in b.bot) {
+      const f = String(b.bot.feed || '').trim();
+      if (f && !/^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/[\w-]+\?feed=[A-Za-z0-9]{8,20}$/.test(f)) return json({ error: 'Paste the feed link exactly as the bot sent it (https://….supabase.co/functions/v1/whatsapp?feed=…).' }, 400);
+      o.feed = f;
+    }
+    if ('margin' in b.bot) o.margin = n2(b.bot.margin, 0, 5000, o.margin);
+    if ('ship' in b.bot) o.ship = n2(b.bot.ship, 0, 1000, o.ship);
+    if (o.on && !o.feed) return json({ error: 'Add the feed link first.' }, 400);
+    s.bot = o;
+  }
   if (Array.isArray(b.coupons)) {
     const seen = new Set(), out = [];
     for (const c of b.coupons.slice(0, 50)) {

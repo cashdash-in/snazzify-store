@@ -42,6 +42,7 @@ export async function onRequestPost({ request, env }) {
     details: String(Array.isArray(p.details) ? p.details.join('\n') : p.details || '').split('\n').map(s => clean(s, 160)).filter(Boolean).slice(0, 10),
     sellerName: clean(p.sellerName, 60), sellerPhone: clean(p.sellerPhone, 15).replace(/\D/g, ''), sellerUpi: clean(p.sellerUpi, 60),
     hidden: !!p.hidden, lead: clean(p.lead, 140) || undefined,
+    review: p.hidden ? existing?.review : undefined, reviewWhy: p.hidden ? existing?.reviewWhy : undefined, soldOut: p.hidden ? existing?.soldOut : undefined,
   };
   if (!item.sizes.length) delete item.sizes;
   if (!item.colours.length) delete item.colours;

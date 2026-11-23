@@ -403,19 +403,20 @@ function openOrder(ref){
 function pState(p){ const now=Date.now(), a=Date.parse(p.addedAt), left=a+LIFE-now;
   if (p.hidden) return ['hid','Hidden']; if (a>now) return ['sch','Goes live '+fmt(p.addedAt)]; if (left<=0) return ['exp','Expired'];
   return [left<24*H?'end':'live', left<24*H?Math.ceil(left/H)+'h left':Math.ceil(left/864e5)+' days left']; }
-const PF = [['live','Live',p=>['live','end'].includes(pState(p)[0])],['ending','Leaving in 24h',p=>pState(p)[0]==='end'],['sch','Scheduled',p=>pState(p)[0]==='sch'],
+const PF = [['review','📲 To review',p=>p.review&&!p.soldOut],['live','Live',p=>['live','end'].includes(pState(p)[0])],['ending','Leaving in 24h',p=>pState(p)[0]==='end'],['sch','Scheduled',p=>pState(p)[0]==='sch'],
   ['exp','Expired',p=>pState(p)[0]==='exp'],['hid','Hidden',p=>pState(p)[0]==='hid'],['all','All',()=>true]];
 function products(){
   const f = PF.find(x=>x[0]===pFilter) || PF[0];
   const list = PRODUCTS.filter(f[2]).sort((a,b)=>Date.parse(b.addedAt)-Date.parse(a.addedAt));
-  $('#view').innerHTML = `<h1>Products</h1><button class="btn lime" id="addP">+ Add a new product</button>
+  $('#view').innerHTML = `<h1>Products</h1><div class="card" id="botCard"><div class="hint">📲 WhatsApp bot · loading…</div></div><button class="btn lime" id="addP">+ Add a new product</button>
     <div class="chips" style="margin-top:14px">${PF.map(([k,l,fn])=>`<button class="chip ${k===pFilter?'on':''}" data-k="${k}">${l} · ${PRODUCTS.filter(fn).length}</button>`).join('')}</div>
     <div class="list">${list.map(p=>{ const [cls,lbl]=pState(p); const pr = p.cost!=null ? p.price-p.cost-(p.ship||0) : null;
-      return `<button class="prow" data-p="${p.id}"><img src="${img(p.img)}" alt=""><div><b>${esc(p.name)}</b><small>${p.code} · ${esc(p.sellerName||'seller not set')}</small><br>
+      return `<button class="prow" data-p="${p.id}"><img src="${img(p.img)}" alt=""><div><b>${esc(p.name)}</b><small>${p.code} · ${esc(p.sellerName||'seller not set')}</small><br>${p.review&&!p.soldOut?`<span class="badge b-sch">To review${p.reviewWhy?': '+esc(p.reviewWhy):''}</span> `:''}${p.soldOut?'<span class="badge b-exp">Sold out at supplier</span> ':''}
         <span class="badge b-${cls}">${lbl}</span></div><div style="text-align:right"><div class="amt" style="font-size:16px">${rupee(p.price)}</div>
         <small class="${pr!=null?'profit':'muted'}" style="font-size:12px">${pr!=null?'+'+rupee(pr):'cost not set'}</small></div></button>`; }).join('') || '<div class="empty">Nothing here.</div>'}</div>`;
   $('#addP').onclick = () => productForm();
   $$('.chip').forEach(b => b.onclick = () => { pFilter = b.dataset.k; products(); });
+  botCard();
   $$('[data-p]').forEach(b => b.onclick = () => productForm(PRODUCTS.find(p=>p.id===b.dataset.p)));
 }
 
@@ -489,6 +490,31 @@ function productForm(p = null){
   }
 }
 
+
+/* ---------------- WHATSAPP BOT IMPORT ---------------- */
+async function botCard(open = false){
+  const el = $('#botCard'); if (!el) return;
+  let B; try { B = await api('bot'); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  const b = B.bot, r = B.report;
+  const last = r ? (r.ok ? `Last checked ${ago(new Date(r.at).toISOString())}: ${r.inFeed} in the feed, ${r.added?.length||0} new live, ${r.review?.length||0} new to review${r.gone?.length?', '+r.gone.length+' sold out':''}.` : `Last check failed ${ago(new Date(r.at).toISOString())}: ${esc(r.error)}`) : 'Not checked yet.';
+  el.innerHTML = `<div class="sw"><div><b style="font-size:16px">📲 Products from your WhatsApp bot</b><div class="hint" style="margin-top:4px">${b.on?'ON · checks for new products every 15 minutes. ':'OFF. '}${last}</div></div>
+      <button class="tg ${b.on?'on':''}" id="bOn" aria-label="Turn WhatsApp bot import on or off"></button></div>
+    <details ${open||!b.feed?'open':''}><summary class="hint" style="cursor:pointer;margin-top:6px">Settings</summary>
+    <form id="bF" style="display:grid;gap:8px;margin-top:8px">
+      <label>Bot feed link<input name="feed" value="${esc(b.feed)}" placeholder="https://….supabase.co/functions/v1/whatsapp?feed=…"></label>
+      <div class="two"><label>Bot margin to remove ₹<input name="margin" type="number" min="0" value="${b.margin}"></label><label>Seller shipping per piece ₹<input name="ship" type="number" min="0" value="${b.ship}"></label></div>
+      <div class="hint">The bot adds your margin (₹${b.margin}) to each price. Snazzify removes it to get the seller price, then applies your rule: (seller price + shipping) × 2, ending in 9.</div>
+      <label style="display:flex;gap:10px;align-items:center;text-transform:none;font-size:14px;color:var(--ink)"><input type="checkbox" name="autoPublish" ${b.autoPublish?'checked':''} style="width:auto"> Publish straight away when a product has a name, price and photo</label>
+      <div class="two"><button class="btn ghost sm">Save settings</button><button type="button" class="btn sm" id="bSync">↻ Check now</button></div>
+    </form></details>`;
+  const save = async body => { try { await api('settings', {method:'POST', body: JSON.stringify({bot: body})}); toast('Saved'); botCard(); } catch(e) { toast(e.message); } };
+  $('#bOn').onclick = () => save({ on: !b.on, feed: $('#bF').feed.value.trim() });
+  $('#bF').onsubmit = e => { e.preventDefault(); const f = e.target; save({ feed: f.feed.value.trim(), margin: f.margin.value, ship: f.ship.value, autoPublish: f.autoPublish.checked }); };
+  $('#bSync').onclick = async () => { const btn = $('#bSync'); btn.disabled = true; btn.textContent = 'Checking…';
+    try { const r = await api('bot', {method:'POST'}); if (r.reason === 'off') toast('Turn the import on first'); else if (!r.ok) toast(r.error || 'Check failed');
+      else { toast(`${r.added.length} new live · ${r.review.length} to review`); PRODUCTS = await api('products'); if (r.review.length) pFilter = 'review'; products(); return; } }
+    catch(e) { toast(e.message); } btn.disabled = false; btn.textContent = '↻ Check now'; };
+}
 
 /* ---------------- GROW ---------------- */
 const dtLocal = t => { const d = new Date(t - new Date().getTimezoneOffset()*6e4); return d.toISOString().slice(0,16); };
