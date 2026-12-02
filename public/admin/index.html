@@ -119,6 +119,9 @@ label input,label select,label textarea{text-transform:none;letter-spacing:0;fon
 .err{color:var(--red);font-weight:700;font-size:13.5px}
 .search{margin-bottom:10px}
 @media(max-width:520px){.kpis{grid-template-columns:1fr 1fr}.kpis .kpi:first-child{grid-column:1/-1}.three{grid-template-columns:1fr 1fr}}
+.fu .fuacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.fu .fuacts .btn{flex:0 1 auto}
+.mkgrid{display:grid;grid-template-columns:180px 1fr;gap:10px;margin-top:8px}.mkimg{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:12px;background:#111014}.mk textarea{font:inherit;font-size:13.5px;border:1.5px solid var(--line);border-radius:12px;padding:10px;width:100%;resize:vertical}
+@media(max-width:560px){.mkgrid{grid-template-columns:1fr}.mkimg{max-width:260px}}
 </style>
 </head>
 <body>
@@ -180,15 +183,15 @@ function shell(){
       <a class="lnk" href="/" target="_blank" rel="noopener">Shop ↗</a><button class="lnk" id="lo">Log out</button></div></header>
     <main class="wrap" id="view"></main>
     <nav class="tabbar">
-      <button data-t="today" class="${tab==='today'?'on':''}"><i>📊</i>Today</button>
+      <button data-t="today" class="${tab==='today'||tab==='follow'?'on':''}"><i class="dot">📊${followTasks().length?`<em>${followTasks().length}</em>`:''}</i>Today</button>
       <button data-t="orders" class="${tab==='orders'?'on':''}"><i class="dot">📦${action?`<em>${action}</em>`:''}</i>Orders</button>
       <button data-t="products" class="${tab==='products'?'on':''}"><i>👗</i>Products</button>
-      <button data-t="grow" class="${tab==='grow'?'on':''}"><i>🚀</i>Grow</button>
+      <button data-t="grow" class="${tab==='grow'?'on':''}"><i>📣</i>Marketing</button>
       <button data-t="reviews" class="${tab==='reviews'?'on':''}"><i class="dot">⭐${PENDING?`<em>${PENDING}</em>`:''}</i>Reviews</button>
     </nav>`;
   $('#lo').onclick = async () => { await api('login', {method:'DELETE'}).catch(()=>{}); showLogin(); };
   $$('.tabbar button').forEach(b => b.onclick = () => { tab = b.dataset.t; shell(); window.scrollTo(0,0); });
-  ({today, orders, products, grow, reviews})[tab]();
+  ({today, orders, products, grow: marketing, reviews, follow: followView})[tab]();
 }
 
 /* ---------------- TODAY ---------------- */
@@ -204,6 +207,9 @@ function today(){
     <h1>${new Date().getHours()<12?'Good morning':new Date().getHours()<17?'Good afternoon':'Good evening'} 👋</h1>
     <div class="kpis">${k(s.today,'Today',true)}${k(s.d7,'Last 7 days')}${k(s.d30,'Last 30 days')}</div>
     ${unknown?'<p class="muted" style="font-size:12.5px;margin-top:8px">* Profit excludes items without a seller price. Add seller prices in Products to see full profit.</p>':''}
+    ${(()=>{ const T = followTasks(); return `<h2>🤝 Follow-up agent <span class="muted" style="font-size:14px;font-weight:700">${T.length ? T.length + ' to chase' : 'all caught up'}</span></h2>
+      <div class="list">${T.slice(0,4).map(followCard).join('') || '<div class="empty">🎉 Nothing to chase right now. Suppliers, couriers and customer payments are all on track.</div>'}</div>
+      ${T.length>4?`<button class="btn ghost sm" id="fuAll" style="margin-top:10px">See all ${T.length} follow-ups →</button>`:''}`; })()}
     <h2>Needs your action</h2>
     <div class="acts">
       <button class="act ${cnt('paid')?'hot':''}" data-f="paid"><span>New orders<br>send to seller</span><b>${cnt('paid')}</b></button>
@@ -274,6 +280,91 @@ function today(){
     if (!confirm(on ? 'Turn ON "See it before you pay"? Customers will be able to book without paying.' : 'Turn OFF "See it before you pay"? Customers will have to pay at checkout.')) return;
     try { SETTINGS = (await api('settings', {method:'POST', body: JSON.stringify({seeBeforePay: on})})).settings; today(); toast(on ? 'Turned ON' : 'Turned OFF'); } catch(e) { toast(e.message); } };
   wireOrderRows();
+  wireFollow(today);
+  const fa = $('#fuAll'); if (fa) fa.onclick = () => { tab = 'follow'; shell(); };
+}
+
+
+/* ---------------- FOLLOW-UP AGENT ----------------
+   Looks at every order and lists what needs chasing today, with the WhatsApp message already written.
+   Each tap opens WhatsApp on your phone (free) and the agent remembers it, so the task comes back only
+   if it's still unresolved after its waiting time. */
+const HRS = h => h * H;
+const since = t => t ? Date.now() - Date.parse(t) : Infinity;
+const wa = (phone, text) => `https://wa.me/${phone ? '91' + String(phone).replace(/\D/g,'').slice(-10) : ''}?text=${encodeURIComponent(text)}`;
+const trackUrl = o => o.tracking ? `https://www.google.com/search?q=${encodeURIComponent((o.courier||'') + ' tracking ' + o.tracking)}` : '';
+function sellersOf(o){ const g = {}; o.items.forEach(i => { const k = i.sellerPhone || i.sellerName || '?'; (g[k] = g[k] || { name: i.sellerName || 'Seller', phone: i.sellerPhone || '', upi: i.sellerUpi || '', items: [] }).items.push(i); }); return Object.values(g); }
+function followTasks(){
+  const T = [], first = o => o.customer.name.split(' ')[0];
+  const due = (o, kind, every) => since(o.follow?.[kind]) > every;
+  const itemsTxt = items => items.map(i => `• ${i.code} ${i.name}${i.size?' · '+i.size:''}${i.colour?' · '+i.colour:''} × ${i.qty}`).join('\n');
+  for (const o of ORDERS) {
+    const c = o.customer;
+    // 1. customer payments
+    if (o.status === 'created' && o.payToken && !o.auctionId && since(o.createdAt) > 30*6e4 && since(o.createdAt) < 3*864e5 && !o.reminded)
+      T.push({ o, kind:'pay', who:'customer', pri:2, title:`Unpaid checkout · ${rupee(o.amount)}`, detail:`${c.name}, ${c.city} · started ${ago(o.createdAt)}`,
+        act:[{ label:'💬 Send payment reminder', href: wa(c.phone, `Hello ${first(o)} 👋 This is Snazzify. You left something lovely in your bag:\n\n${o.items.map(i=>'• '+i.name).join('\n')}\n\nIt's still reserved at the same price (${rupee(o.amount)}), but our pieces are live for 7 days only. You can complete your order in one tap:\n${SITE}/pay/#${o.ref}.${o.payToken}\n\nNeed help with the payment? Just reply here. 💛`) }] });
+    if (o.status === 'video_sent' && since(o.video_sentAt || o.createdAt) > HRS(12) && due(o, 'videopay', HRS(24)))
+      T.push({ o, kind:'videopay', who:'customer', pri:2, title:`Video sent, not paid · ${rupee(o.amount)}`, detail:`${c.name} · video ${ago(o.video_sentAt || o.createdAt)}`,
+        act:[{ label:'💬 Remind to pay', href: wa(c.phone, `Hello ${first(o)} 👋 Hope you liked the video of your Snazzify piece! It's reserved for you, and you can confirm it here in one tap:\n${SITE}/pay/#${o.ref}.${o.payToken}\n\nAny questions? Just reply. 💛`) }] });
+    // 2. orders not yet sent to the supplier
+    if (o.status === 'paid' && since(o.paidAt) > HRS(1))
+      T.push({ o, kind:'toseller', who:'you', pri:1, title:`Paid order not sent to supplier · ${rupee(o.amount)}`, detail:`${c.name} · paid ${ago(o.paidAt)}`, act:[{ label:'📦 Open order', open:true }] });
+    // 3. supplier payments
+    if (o.status === 'sent' && since(o.sentAt || o.paidAt) > HRS(2) && due(o, 'payseller', HRS(12)))
+      T.push({ o, kind:'payseller', who:'supplier', pri:1, title:`Supplier not paid yet`, detail:`${sellersOf(o).map(s=>s.name).join(', ')} · sent ${ago(o.sentAt || o.paidAt)}`, act:[{ label:'💸 Open order to pay', open:true }] });
+    // 4. supplier dispatch follow-up
+    if (o.status === 'seller_paid' && since(o.seller_paidAt || o.sentAt || o.paidAt) > HRS(24) && due(o, 'dispatch', HRS(24))) {
+      const late = since(o.seller_paidAt || o.paidAt) > HRS(72);
+      T.push({ o, kind:'dispatch', who:'supplier', pri: late ? 0 : 1, title:`${late ? '🔴 Late: ' : ''}Ask supplier for dispatch & tracking`, detail:`Paid to supplier ${ago(o.seller_paidAt || o.sentAt || o.paidAt)} · no tracking yet`,
+        act: sellersOf(o).map(sl => sl.phone
+          ? { label:`💬 ${sl.name}`, href: wa(sl.phone, `Hello ${sl.name} 🙏 This is Snazzify, following up on order *${o.ref}* (payment completed ${fmt(o.seller_paidAt || o.paidAt)}):\n\n${itemsTxt(sl.items)}\n\nShip to: ${c.name}, ${c.city} - ${c.pin}\n\nCould you please share the dispatch status and the courier name and tracking number? Thank you!`) }
+          : { label:`⚠️ Add ${sl.name}'s WhatsApp`, open:true }) });
+    }
+    // 5. courier follow-up
+    if (o.status === 'shipped' && since(o.shippedAt) > HRS(96) && due(o, 'courier', HRS(48))) {
+      const late = since(o.shippedAt) > HRS(240);
+      const sl = sellersOf(o)[0];
+      T.push({ o, kind:'courier', who:'courier', pri: late ? 0 : 1, title:`${late ? '🔴 ' : ''}Shipped ${ago(o.shippedAt).replace(' ago','')} ago, not delivered`, detail:`${o.courier || 'Courier'} ${o.tracking || '(no tracking number)'} · ${c.city}`,
+        act:[ ...(o.tracking ? [{ label:'🔎 Track shipment', href: trackUrl(o) }] : []),
+          { label:'💬 Ask customer', href: wa(c.phone, `Hello ${first(o)} 👋 This is Snazzify. Your order *${o.ref}* was shipped${o.courier ? ' via ' + o.courier : ''}${o.tracking ? ' (tracking ' + o.tracking + ')' : ''}. Has it reached you? If there's any issue with the delivery, just reply here and we'll sort it out right away. 🙏`) },
+          ...(sl && sl.phone ? [{ label:`💬 Ask ${sl.name}`, href: wa(sl.phone, `Hello ${sl.name} 🙏 Following up on Snazzify order *${o.ref}*, shipped ${fmt(o.shippedAt)}${o.tracking ? ' (' + (o.courier||'') + ' ' + o.tracking + ')' : ''}. It hasn't been delivered yet. Could you please check with the courier and update us? Thank you!`) }] : []),
+          { label:'✅ Mark delivered', status:'delivered' }] });
+    }
+    // 6. reviews after delivery
+    if (o.status === 'delivered' && o.reviewToken && since(o.deliveredAt) > HRS(48) && since(o.deliveredAt) < 14*864e5 && !o.follow?.review)
+      T.push({ o, kind:'review', who:'customer', pri:3, title:`Ask for a review`, detail:`${c.name} · delivered ${ago(o.deliveredAt)}`,
+        act:[{ label:'⭐ Ask for review', href: wa(c.phone, `Hello ${first(o)} 💛 We hope you're loving your Snazzify order! Would you mind sharing a quick review, with a photo if you like? It takes 30 seconds and means a lot to us:\n${SITE}/review/#${o.ref}.${o.reviewToken}\n\nThank you! ✨`) }] });
+  }
+  return T.sort((a, b) => a.pri - b.pri || since(b.o.createdAt) - since(a.o.createdAt));
+}
+const WHO = { customer:'👤 Customer', supplier:'🏭 Supplier', courier:'🚚 Courier', you:'📌 You' };
+function followCard(t){
+  return `<div class="card fu" data-fu="${t.o.ref}|${t.kind}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:start">
+    <div><span class="pill" style="margin-bottom:4px">${WHO[t.who]}</span><div style="font-weight:800">${esc(t.title)}</div><div class="hint">${esc(t.o.ref)} · ${esc(t.detail)}</div></div>
+    <button class="lnk" data-fu-done title="Mark done">✓ Done</button></div>
+    <div class="fuacts">${t.act.map((a,i) => a.href ? `<a class="btn ${i?'ghost':'wa'} sm" href="${a.href}" target="_blank" rel="noopener" data-fu-go>${esc(a.label)}</a>`
+      : `<button class="btn ghost sm" data-fu-${a.open ? 'open' : 'status'}="${a.status||''}">${esc(a.label)}</button>`).join('')}</div></div>`;
+}
+function wireFollow(rerender){
+  $$('[data-fu]').forEach(card => {
+    const [ref, kind] = card.dataset.fu.split('|'), o = ORDERS.find(x => x.ref === ref);
+    const mark = async (note) => { try { const r = await api('orders', {method:'POST', body: JSON.stringify({ref, follow: kind, note})}); Object.assign(o, r.order); } catch(e) { toast(e.message); } };
+    card.querySelectorAll('[data-fu-go]').forEach(a => a.addEventListener('click', () => setTimeout(async () => { await mark(`Follow-up sent: ${a.textContent.trim()}`); toast('Logged ✓'); rerender(); }, 300)));
+    const d = card.querySelector('[data-fu-done]'); if (d) d.onclick = async () => { await mark(''); toast('Done ✓'); rerender(); };
+    card.querySelectorAll('[data-fu-open]').forEach(b => b.onclick = () => openOrder(ref));
+    card.querySelectorAll('[data-fu-status]').forEach(b => b.onclick = () => setStatus(o, b.dataset.fuStatus));
+  });
+}
+function followView(){
+  const T = followTasks(), by = w => T.filter(t => t.who === w).length;
+  $('#view').innerHTML = `<h1>🤝 Follow-up agent</h1>
+    <p class="muted" style="margin-top:-6px">Everything to chase today, with the WhatsApp message already written. Tap to send from your WhatsApp; the agent logs it and brings it back only if it's still pending.</p>
+    <div class="chips">${['customer','supplier','courier','you'].map(w=>`<span class="chip">${WHO[w]} · ${by(w)}</span>`).join('')}</div>
+    <div class="list">${T.map(followCard).join('') || '<div class="empty">🎉 All caught up. Nothing to chase right now.</div>'}</div>
+    <button class="btn ghost sm" id="fuBack" style="margin-top:14px">← Back to Today</button>`;
+  $('#fuBack').onclick = () => { tab = 'today'; shell(); };
+  wireFollow(followView);
 }
 
 /* ---------------- ORDERS ---------------- */
@@ -320,7 +411,7 @@ async function setStatus(o, status, extra = {}){
   const r = await api('orders', {method:'POST', body: JSON.stringify({ref:o.ref, status, ...extra})});
   Object.assign(o, r.order); toast(status ? 'Marked: ' + STATUS[status] : 'Saved'); openOrder(o.ref); refreshBehind();
 }
-function refreshBehind(){ const st = window.scrollY; ({today, orders, products, grow, reviews})[tab](); window.scrollTo(0, st); }
+function refreshBehind(){ const st = window.scrollY; ({today, orders, products, grow: marketing, reviews, follow: followView})[tab](); window.scrollTo(0, st); }
 
 function openOrder(ref){
   const o = ORDERS.find(x => x.ref === ref); if (!o) return;
@@ -506,14 +597,126 @@ async function botCard(open = false){
       <div class="hint">The bot adds your margin (₹${b.margin}) to each price. Snazzify removes it to get the seller price, then applies your rule: (seller price + shipping) × 2, ending in 9.</div>
       <label style="display:flex;gap:10px;align-items:center;text-transform:none;font-size:14px;color:var(--ink)"><input type="checkbox" name="autoPublish" ${b.autoPublish?'checked':''} style="width:auto"> Publish straight away when a product has a name, price and photo</label>
       <div class="two"><button class="btn ghost sm">Save settings</button><button type="button" class="btn sm" id="bSync">↻ Check now</button></div>
-    </form></details>`;
+    </form></details>
+    ${(()=>{ const pre = [...new Set([...Object.keys(b.suppliers||{}), ...PRODUCTS.filter(p=>p.source==='bot').map(p=>String(p.code||'').toUpperCase().split('-')[0])])].filter(Boolean).sort();
+      return `<details ${pre.some(k=>!(b.suppliers||{})[k]?.phone)?'open':''}><summary class="hint" style="cursor:pointer;margin-top:6px">Suppliers (${pre.length}): name, WhatsApp and UPI for follow-ups and payments</summary>
+      <form id="bDir" style="display:grid;gap:8px;margin-top:8px">${pre.length ? pre.map(k=>{ const d=(b.suppliers||{})[k]||{}; return `<div style="display:grid;grid-template-columns:70px 1.3fr 1fr 1.2fr;gap:6px;align-items:end" data-pre="${esc(k)}">
+        <b style="font-size:13px;padding-bottom:10px">${esc(k)}</b><label>Name<input name="name" value="${esc(d.name||'')}" placeholder="Love Kush Creation"></label>
+        <label>WhatsApp<input name="phone" inputmode="numeric" maxlength="10" value="${esc(d.phone||'')}" placeholder="10 digits"></label><label>UPI ID<input name="upi" value="${esc(d.upi||'')}" placeholder="name@bank"></label></div>`; }).join('') + '<button class="btn ghost sm">Save suppliers</button>'
+        : '<div class="hint">Suppliers appear here after their first product arrives from the bot. The code before the dash in a product code (e.g. <b>LOVEKU</b>-12) is the supplier.</div>'}</form></details>`; })()}`;
   const save = async body => { try { await api('settings', {method:'POST', body: JSON.stringify({bot: body})}); toast('Saved'); botCard(); } catch(e) { toast(e.message); } };
   $('#bOn').onclick = () => save({ on: !b.on, feed: $('#bF').feed.value.trim() });
   $('#bF').onsubmit = e => { e.preventDefault(); const f = e.target; save({ feed: f.feed.value.trim(), margin: f.margin.value, ship: f.ship.value, autoPublish: f.autoPublish.checked }); };
+  const dirF = $('#bDir'); if (dirF && dirF.querySelector('[data-pre]')) dirF.onsubmit = async e => { e.preventDefault();
+    const suppliers = Object.fromEntries($$('#bDir [data-pre]').map(r => [r.dataset.pre, Object.fromEntries([...r.querySelectorAll('input')].map(i=>[i.name,i.value.trim()]))]));
+    try { const r = await api('bot', {method:'PUT', body: JSON.stringify({suppliers})}); toast(`Saved · ${r.updated} product${r.updated===1?'':'s'} updated`); PRODUCTS = await api('products'); botCard(true); } catch(err) { toast(err.message); } };
   $('#bSync').onclick = async () => { const btn = $('#bSync'); btn.disabled = true; btn.textContent = 'Checking…';
     try { const r = await api('bot', {method:'POST'}); if (r.reason === 'off') toast('Turn the import on first'); else if (!r.ok) toast(r.error || 'Check failed');
       else { toast(`${r.added.length} new live · ${r.review.length} to review`); PRODUCTS = await api('products'); if (r.review.length) pFilter = 'review'; products(); return; } }
     catch(e) { toast(e.message); } btn.disabled = false; btn.textContent = '↻ Check now'; };
+}
+
+
+/* ---------------- MARKETING TEAM ----------------
+   Every day the team drafts posts from what's happening in the shop (new drops, last-chance pieces, flash drops,
+   Price Drop Live, reviews), designs a branded image for each, and writes the caption. You approve by sharing:
+   one tap opens Instagram, WhatsApp Status, Facebook or your WhatsApp groups with everything ready. */
+const slugify = t => String(t||'').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60);
+const pUrl = p => `${SITE}/p/${slugify(p.name)}-${p.id}`;
+const dayKey = () => new Date().toLocaleDateString('en-CA');
+const TAGS = { 'Sarees':'#saree #sareelove #ethnicwear', 'Suits & Sets':'#suits #rajputiposhak #ethnicwear', 'Jewellery':'#jewellery #kundan #bridaljewellery', 'Bags':'#handbags #potli #bags', 'Accessories':'#accessories #fashion', 'Home & Festive':'#festive #homedecor', 'Mystery Box':'#mysterybox #surprise' };
+const tagsFor = list => [...new Set(['#Snazzify', '#ShopIndian', ...list.flatMap(p => (TAGS[p.cat]||'').split(' ').filter(Boolean)), '#onlineshopping'])].slice(0, 9).join(' ');
+const hm = t => new Date(t).toLocaleTimeString('en-IN', {hour:'numeric', minute:'2-digit'});
+function flashTimesToday(f){
+  if (!f?.on) return [];
+  const d = new Date(); d.setHours(0,0,0,0); const out = [];
+  for (let m = f.startHour*60; m + (f.minutes||30) <= f.endHour*60; m += (f.every||120)) out.push(d.getTime() + m*6e4);
+  return out.filter(t => t + (f.minutes||30)*6e4 > Date.now());
+}
+async function marketingDrafts(){
+  const now = Date.now(), live = PRODUCTS.filter(p => !p.hidden && !p.review && Date.parse(p.addedAt) <= now && Date.parse(p.addedAt) + LIFE > now && p.price > 9);
+  const [rev, auc] = await Promise.all([ fetch('/api/reviews').then(r=>r.json()).catch(()=>({reviews:[]})), api('auction').catch(()=>({view:{on:false}})) ]);
+  const D = [];
+  if (!live.length) return D;
+  const fresh = live.filter(p => now - Date.parse(p.addedAt) < 864e5);
+  const set = (fresh.length ? fresh : [...live].sort((a,b)=>Date.parse(b.addedAt)-Date.parse(a.addedAt))).slice(0, 4);
+  D.push({ id:'drops', slot:'10:00 AM', title: fresh.length ? `✨ ${fresh.length} new drop${fresh.length===1?'':'s'} today` : '✨ Fresh picks of the week', products:set, link: SITE,
+    head: fresh.length ? 'NEW DROPS' : 'FRESH PICKS', sub: 'Live for 7 days only',
+    caption: `✨ ${fresh.length ? 'Fresh drops just landed' : 'This week\'s favourites'} at Snazzify!\n\n${set.map(p=>`• ${p.name} – ${rupee(p.price)}`).join('\n')}\n\nEvery piece is live for 7 days only, then it's gone. Prepaid with free shipping across India.\n🛍️ Shop now: ${SITE}\n\n${tagsFor(set)}` });
+  const ending = live.filter(p => Date.parse(p.addedAt) + LIFE - now < 36*H).slice(0, 3);
+  if (ending.length) D.push({ id:'lastcall', slot:'1:00 PM', title:`⏳ Last chance: ${ending.length} piece${ending.length===1?'':'s'} leaving`, products:ending, link: ending.length===1 ? pUrl(ending[0]) : SITE,
+    head:'LAST CHANCE', sub:'Leaving the shop soon',
+    caption: `⏳ Last chance! ${ending.length===1 ? 'This piece leaves' : 'These pieces leave'} Snazzify very soon and won't come back:\n\n${ending.map(p=>`• ${p.name} – ${rupee(p.price)}\n  ${pUrl(p)}`).join('\n')}\n\nGrab ${ending.length===1?'it':'yours'} before ${ending.length===1?"it's":"they're"} gone. 💛\n\n${tagsFor(ending)}` });
+  const hero = live[Math.floor(now / 864e5) % live.length];
+  D.push({ id:'spotlight', slot:'6:00 PM', title:`🌟 Spotlight: ${hero.name}`, products:[hero], link: pUrl(hero), head:'SPOTLIGHT', sub: hero.cat,
+    caption: `🌟 Today's spotlight: *${hero.name}*\n\n${(hero.details||[]).slice(0,3).map(d=>'• '+d).join('\n')}\n\n💰 ${rupee(hero.price)} · Free shipping across India\n⏳ Live for 7 days only\n\nShop it here 👉 ${pUrl(hero)}\n\n${tagsFor([hero])}` });
+  const ft = flashTimesToday(SETTINGS.flash);
+  if (ft.length) D.push({ id:'flash', slot: hm(ft[0] - 15*6e4), title:`⚡ Flash drop at ${hm(ft[0])}`, products: [...live].sort(()=>0.5-Math.random()).slice(0,4), link: SITE + '/#deals',
+    head:'PICK IT UP IN 30 MINS', sub:`Next drop ${hm(ft[0])}`,
+    caption: `⚡ *Pick it up in 30 mins* ⚡\n\nAt ${hm(ft[0])} today, random pieces drop by up to ${SETTINGS.flash.maxPct}% for just ${SETTINGS.flash.minutes} minutes. Nobody knows which ones until the clock starts!\n\n${ft.length>1?`Today's drops: ${ft.map(hm).join(', ')}\n\n`:''}Set a reminder and be quick 👉 ${SITE}/#deals\n\n#Snazzify #FlashSale #PickItUpIn30Mins #ShopIndian` });
+  const a = auc.view;
+  if (a?.on && a.status !== 'sold') D.push({ id:'pricedrop', slot:'Now', title:`🔥 Price Drop Live: ${a.product.name}`, products:[a.product], link: SITE, head:'PRICE DROP LIVE', sub:`Now ${rupee(a.price)} · falling every minute`,
+    caption: `🔥 *Price Drop Live* on Snazzify!\n\n${a.product.name}\nStarted at ${rupee(a.start)} and the price drops every minute until someone grabs it. Right now it's ${rupee(a.price)}.\n\nOnly one piece. Grab it now, or wait for a lower price and risk losing it? 👀\n👉 ${SITE}\n\n#Snazzify #PriceDrop #ShopIndian` });
+  const rv = (rev.reviews||[]).find(r => r.img) || (rev.reviews||[])[0];
+  if (rv) D.push({ id:'review', slot:'8:00 PM', title:`💬 Customer love: ${rv.name}`, products:[{ name: rv.pname, img: rv.img || rv.pimg, price: 0 }], link: SITE, head:'CUSTOMER LOVE', sub:`${'★'.repeat(rv.stars)} ${rv.name}, ${rv.city}`,
+    caption: `💬 "${rv.text}"\n\n${'⭐'.repeat(rv.stars)} ${rv.name}, ${rv.city}, on their ${rv.pname}\n\nThank you for shopping with us! 💛 New drops every day at ${SITE}\n\n#Snazzify #CustomerLove #HappyCustomer` });
+  return D;
+}
+/* ---- branded post image (1080 × 1350, Instagram portrait) ---- */
+const loadImg = src => new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+function cover(ctx, im, x, y, w, h){ if (!im) { ctx.fillStyle = '#26242B'; ctx.fillRect(x,y,w,h); return; }
+  const r = Math.max(w/im.width, h/im.height), sw = w/r, sh = h/r; ctx.drawImage(im, (im.width-sw)/2, (im.height-sh)/2, sw, sh, x, y, w, h); }
+function rrect(ctx, x, y, w, h, r){ ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x,y,w,h,r) : ctx.rect(x,y,w,h); }
+async function renderPost(d){
+  const W = 1080, Hh = 1350, cv = document.createElement('canvas'); cv.width = W; cv.height = Hh; const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#111014'; ctx.fillRect(0,0,W,Hh);
+  const ims = await Promise.all(d.products.slice(0,4).map(p => loadImg('/img/' + p.img)));
+  const top = 210, area = Hh - top - 170, gap = 14, n = ims.length;
+  const cells = n === 1 ? [[40,top,W-80,area]] : n === 2 ? [[40,top,(W-80-gap)/2,area],[40+(W-80+gap)/2,top,(W-80-gap)/2,area]]
+    : n === 3 ? [[40,top,(W-80-gap)*0.58,area],[40+(W-80)*0.58+gap/2,top,(W-80)*0.42-gap/2,(area-gap)/2],[40+(W-80)*0.58+gap/2,top+(area+gap)/2,(W-80)*0.42-gap/2,(area-gap)/2]]
+    : [0,1,2,3].map(i => [40 + (i%2)*((W-80+gap)/2), top + Math.floor(i/2)*((area+gap)/2), (W-80-gap)/2, (area-gap)/2]);
+  cells.forEach(([x,y,w,h], i) => { ctx.save(); rrect(ctx,x,y,w,h,28); ctx.clip(); cover(ctx, ims[i], x,y,w,h);
+    const p = d.products[i]; if (p.price) { ctx.font = '800 38px Manrope, system-ui, sans-serif'; const t = rupee(p.price), tw = ctx.measureText(t).width;
+      ctx.fillStyle = '#FF4D8D'; rrect(ctx, x+18, y+h-78, tw+40, 60, 30); ctx.fill(); ctx.fillStyle = '#fff'; ctx.fillText(t, x+38, y+h-35); }
+    ctx.restore(); });
+  ctx.fillStyle = '#D7FF3B'; ctx.font = '800 84px "Bricolage Grotesque", system-ui, sans-serif'; ctx.textBaseline = 'alphabetic';
+  let hs = 84; while (ctx.measureText(d.head).width > W - 80 && hs > 40) { hs -= 4; ctx.font = `800 ${hs}px "Bricolage Grotesque", system-ui, sans-serif`; }
+  ctx.fillText(d.head, 40, 120);
+  ctx.fillStyle = '#fff'; ctx.font = '700 38px Manrope, system-ui, sans-serif'; ctx.fillText(d.sub || '', 40, 178);
+  const logo = await loadImg('/snazzify-logo-white.svg'); if (logo) { const lh = 64, lw = logo.width * lh / logo.height; ctx.drawImage(logo, 40, Hh - 125, lw, lh); }
+  ctx.fillStyle = '#D7FF3B'; ctx.font = '800 34px Manrope, system-ui, sans-serif'; const u = 'snazzify.co.in'; ctx.fillText(u, W - 40 - ctx.measureText(u).width, Hh - 100);
+  ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = '600 26px Manrope, system-ui, sans-serif'; const f = 'Free shipping · Live 7 days only'; ctx.fillText(f, W - 40 - ctx.measureText(f).width, Hh - 60);
+  return await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.9));
+}
+const POSTED = () => { try { return JSON.parse(localStorage.getItem('mk-' + dayKey()) || '{}'); } catch { return {}; } };
+const markPosted = (id, how) => { try { const m = POSTED(); m[id] = how; localStorage.setItem('mk-' + dayKey(), JSON.stringify(m)); } catch {} };
+async function marketing(){
+  await grow();
+  const box = document.createElement('div'); box.id = 'mkStudio';
+  box.innerHTML = `<h1>📣 Marketing team</h1><p class="muted" style="margin-top:-6px">Today's posts are drafted from what's live in your shop, with a designed image and caption. Edit the caption if you like, then tap a button to post it yourself. Nothing is published without your tap.</p><div class="hint">Preparing today's posts…</div>`;
+  $('#view').prepend(box);
+  const g = $('#view h1:not(#mkStudio h1)'); if (g) g.textContent = '🚀 Shop games & offers';
+  const D = await marketingDrafts(), posted = POSTED();
+  if (!D.length) { box.querySelector('.hint').textContent = 'No live products to promote yet. Add or publish products and the team will draft posts for them.'; return; }
+  box.innerHTML = box.innerHTML.replace(/<div class="hint">Preparing.*<\/div>/, '') + `<div class="list">${D.map(d => `<div class="card mk" data-mk="${d.id}">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>${esc(d.title)}</b><span class="pill ${posted[d.id]?'st-delivered':''}">${posted[d.id] ? '✓ Posted · ' + esc(posted[d.id]) : '🕒 ' + esc(d.slot)}</span></div>
+      <div class="mkgrid"><img class="mkimg" alt="Post image" data-mkimg><textarea rows="9">${esc(d.caption)}</textarea></div>
+      <div class="fuacts"><button class="btn sm" data-mkshare>📤 Share (Instagram / Status)</button><button class="btn ghost sm" data-mkfb>📘 Facebook</button><button class="btn ghost sm" data-mkwa>💬 WhatsApp groups</button><button class="btn ghost sm" data-mkdl>⬇ Image</button><button class="lnk" data-mkdone>✓ Mark posted</button></div></div>`).join('')}</div>
+    <p class="hint" style="margin-top:8px">Tip: on your phone, <b>Share</b> sends the image to Instagram, WhatsApp Status or Facebook with the caption copied, so just paste it.</p>`;
+  for (const d of D) {
+    const card = box.querySelector(`[data-mk="${d.id}"]`), ta = card.querySelector('textarea');
+    const blob = await renderPost(d), file = new File([blob], `snazzify-${d.id}-${dayKey()}.jpg`, { type:'image/jpeg' }), url = URL.createObjectURL(blob);
+    card.querySelector('[data-mkimg]').src = url;
+    const copy = async () => { try { await navigator.clipboard.writeText(ta.value); return true; } catch { return false; } };
+    const done = how => { markPosted(d.id, how); const pl = card.querySelector('.pill'); pl.className = 'pill st-delivered'; pl.textContent = '✓ Posted · ' + how; };
+    card.querySelector('[data-mkshare]').onclick = async () => { const c = await copy();
+      if (navigator.canShare && navigator.canShare({ files:[file] })) { try { await navigator.share({ files:[file], text: ta.value }); done('shared'); toast(c ? 'Caption copied: paste it in the app' : 'Shared'); } catch (e) { if (e.name !== 'AbortError') toast('Sharing failed'); } }
+      else { const a = document.createElement('a'); a.href = url; a.download = file.name; a.click(); toast(c ? 'Image downloaded and caption copied' : 'Image downloaded'); done('downloaded'); } };
+    card.querySelector('[data-mkfb]').onclick = async () => { await copy(); window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(d.link)}`, '_blank', 'noopener'); done('Facebook'); toast('Caption copied: paste it in Facebook'); };
+    card.querySelector('[data-mkwa]').onclick = () => { window.open(`https://wa.me/?text=${encodeURIComponent(ta.value)}`, '_blank', 'noopener'); done('WhatsApp'); };
+    card.querySelector('[data-mkdl]').onclick = () => { const a = document.createElement('a'); a.href = url; a.download = file.name; a.click(); };
+    card.querySelector('[data-mkdone]').onclick = () => { done('done'); toast('Marked as posted'); };
+  }
 }
 
 /* ---------------- GROW ---------------- */
@@ -542,7 +745,7 @@ async function grow(){
     <div class="card"><div class="hint">Customers type these at checkout. Coupons never apply to flash or look prices, and never take the price below your seller cost.</div>
       <form id="cpF" style="display:grid;gap:10px"><div id="cpRows" style="display:grid;gap:8px"></div>
         <div class="two"><button type="button" class="btn ghost sm" id="cpAdd">+ Add coupon</button><button class="btn sm">Save coupons</button></div></form></div>`;
-  const sv = async (body, msg) => { try { SETTINGS = (await api('settings', {method:'POST', body: JSON.stringify(body)})).settings; toast(msg); grow(); } catch(e) { toast(e.message); } };
+  const sv = async (body, msg) => { try { SETTINGS = (await api('settings', {method:'POST', body: JSON.stringify(body)})).settings; toast(msg); marketing(); } catch(e) { toast(e.message); } };
   $('#gOn').onclick = () => sv({guess:{on:!g.on, ...Object.fromEntries(new FormData($('#gF')))}}, !g.on ? 'Guess the Price ON 🎯' : 'Guess the Price OFF');
   $('#gF').onsubmit = e => { e.preventDefault(); sv({guess:Object.fromEntries(new FormData(e.target))}, 'Saved'); };
   $('#sqOn').onclick = () => sv({squad:{on:!sq.on}}, !sq.on ? 'Drop Squad ON 👯' : 'Drop Squad OFF');
@@ -573,8 +776,8 @@ async function grow(){
       $('#aHint').textContent = `Shop price ${rupee(p.price)}${p.cost!=null?' · your cost '+rupee(minF):' · seller price not set'}. It takes ${Math.ceil((f.start.value - f.floor.value)/(f.drop.value||10))*(f.every.value||1)} min to reach the lowest price.`; };
     f.onsubmit = async e => { e.preventDefault(); const b = Object.fromEntries(new FormData(f)); b.startAt = b.startAt ? new Date(b.startAt).toISOString() : '';
       if (live && !confirm('This replaces the current Price Drop. Continue?')) return;
-      try { await api('auction', {method:'POST', body: JSON.stringify(b)}); toast('Price Drop is set 🔥'); grow(); } catch(err) { toast(err.message); } };
-    const en = $('#aEnd'); if (en) en.onclick = async () => { if (!confirm('End the Price Drop now?')) return; await api('auction', {method:'POST', body: JSON.stringify({action:'end'})}); toast('Ended'); grow(); };
+      try { await api('auction', {method:'POST', body: JSON.stringify(b)}); toast('Price Drop is set 🔥'); marketing(); } catch(err) { toast(err.message); } };
+    const en = $('#aEnd'); if (en) en.onclick = async () => { if (!confirm('End the Price Drop now?')) return; await api('auction', {method:'POST', body: JSON.stringify({action:'end'})}); toast('Ended'); marketing(); };
   } catch(e) { $('#auc').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   // squads + guess results
   try {
@@ -586,7 +789,7 @@ async function grow(){
       return `<div style="border-top:1px solid var(--line);padding-top:8px"><b>${x.code}</b> · ${all.length}/${SETTINGS.squad.size} ${x.complete?(x.paidAt?'✅ cashback paid':'🎉 <b style="color:#1f7a4d">complete: cashback due</b>'):''}
         <div class="hint">${all.map(m=>`${esc(m.name)} (${m.ref})`).join(' · ')}</div>
         ${x.complete&&!x.paidAt?`<button class="btn ghost sm" data-sqp="${x.code}">Mark cashback paid</button>`:''}</div>`; }).join('') : '<div class="hint">No squads yet.</div>';
-    $$('[data-sqp]').forEach(b => b.onclick = async () => { await api('games', {method:'POST', body: JSON.stringify({squadPaid: b.dataset.sqp})}); toast('Marked paid'); grow(); });
+    $$('[data-sqp]').forEach(b => b.onclick = async () => { await api('games', {method:'POST', body: JSON.stringify({squadPaid: b.dataset.sqp})}); toast('Marked paid'); marketing(); });
     const gr = G.guess;
     if (gr) $('#gRes').innerHTML = `${gr.players} guess${gr.players===1?'':'es'} so far${gr.product?' for '+esc(gr.product.name)+' (real price '+rupee(gr.product.price)+')':''}. ${gr.winner?`🏆 Winner: <b>${esc(gr.winner.name)}</b> guessed ${rupee(gr.winner.guess)} · <a href="https://wa.me/91${gr.winner.phone}?text=${encodeURIComponent(`Hi ${gr.winner.name}! 🎉 You won Snazzify's Guess the Price with ${rupee(gr.winner.guess)}! Your prize: ${gr.prize}. `)}" target="_blank" rel="noopener">message winner on WhatsApp</a>`:gr.state?.open?'Winner shown after the reveal.':''}`;
   } catch(e) {}

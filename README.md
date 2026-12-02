@@ -106,3 +106,15 @@ Admin → Products → "Products from your WhatsApp bot". Paste the bot's websit
 - Name, category (guessed from words like saree/kurti/earring/bag), sizes, details and photos are filled in. Photos are served through `/img/b/<id>.jpg` so the feed link stays private.
 - Products with a name, price and photo go live at once (if auto-publish is on); others are hidden under the "📲 To review" filter until you fix them and untick "Hide from the shop".
 - If a product disappears from the feed (sold out / removed by the supplier), it is hidden on Snazzify automatically. Products you edited are never overwritten. Deleted products don't come back.
+
+## 🤝 Follow-up agent & 📣 Marketing team (Dec 2026)
+
+**Follow-up agent** (Admin → Today, "See all"): reads every order and lists what to chase, each with a ready WhatsApp message (sent from your own WhatsApp, free):
+- Customers: unpaid checkouts (30 min to 3 days), see-before-pay videos not paid after 12 h, review requests 2 days after delivery.
+- Suppliers: paid orders not yet sent to the supplier (1 h), supplier not paid (2 h), no dispatch/tracking 24 h after paying the supplier (red after 72 h).
+- Couriers: shipped over 4 days and not delivered (red after 10 days), with a tracking search link, a "has it arrived?" message to the customer, a nudge to the supplier, and "Mark delivered".
+Each tap is logged on the order (`follow` field) so a task returns only if still unresolved after its waiting time.
+
+**Marketing team** (Admin → Marketing): drafts today's posts from the shop (new drops, last-chance pieces, daily spotlight, next flash drop, Price Drop Live, customer reviews), designs a 1080×1350 branded image for each, and writes the caption with hashtags. Nothing is published automatically: Share (phone) sends image + caption to Instagram / WhatsApp Status / Facebook, or use Facebook, WhatsApp groups, or download.
+
+**Bot suppliers** (Admin → Products → 📲 → Suppliers): name, WhatsApp and UPI per bot supplier code; filled into imported products so "Send to seller", supplier follow-ups and UPI payments work.

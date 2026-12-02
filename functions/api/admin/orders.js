@@ -48,6 +48,13 @@ export async function onRequestPost({ request, env }) {
       o.status = b.status; o[b.status + 'At'] = at;
       o.history = [...(o.history || []), { at, status: b.status, note: clean(b.note, 200) }];
     }
+  } else if (b.follow) {
+    // Follow-up agent: remember when each kind of follow-up was last done for this order
+    const kind = clean(b.follow, 20).replace(/[^a-z_]/g, '');
+    if (!kind) return json({ error: 'Invalid follow-up' }, 400);
+    o.follow = { ...(o.follow || {}), [kind]: at };
+    if (kind === 'pay') o.reminded = at;
+    if (b.note) o.history = [...(o.history || []), { at, status: o.status, note: clean(b.note, 200) }];
   } else if (b.note) {
     if (b.reminded) o.reminded = at;
     o.history = [...(o.history || []), { at, status: o.status, note: clean(b.note, 200) }];
