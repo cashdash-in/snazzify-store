@@ -501,6 +501,8 @@ function products(){
   const list = PRODUCTS.filter(f[2]).sort((a,b)=>Date.parse(b.addedAt)-Date.parse(a.addedAt));
   $('#view').innerHTML = `<h1>Products</h1><div class="card" id="botCard"><div class="hint">📲 WhatsApp bot · loading…</div></div><button class="btn lime" id="addP">+ Add a new product</button>
     <div class="chips" style="margin-top:14px">${PF.map(([k,l,fn])=>`<button class="chip ${k===pFilter?'on':''}" data-k="${k}">${l} · ${PRODUCTS.filter(fn).length}</button>`).join('')}</div>
+    ${pFilter==='exp'&&list.some(p=>!p.soldOut&&!p.review&&p.price>9)?`<div class="card" style="margin-top:10px"><div><b>Bring expired products back?</b><div class="hint">Puts them back in the shop for another 7 days, same prices. Check with the supplier that they're still in stock.</div></div>
+      <button class="btn lime sm" id="relAll">↻ Relist all ${list.filter(p=>!p.soldOut&&!p.review&&p.price>9).length} for 7 days</button></div>`:''}
     <div class="list">${list.map(p=>{ const [cls,lbl]=pState(p); const pr = p.cost!=null ? p.price-p.cost-(p.ship||0) : null;
       return `<button class="prow" data-p="${p.id}"><img src="${img(p.img)}" alt=""><div><b>${esc(p.name)}</b><small>${p.code} · ${esc(p.sellerName||'seller not set')}</small><br>${p.review&&!p.soldOut?`<span class="badge b-sch">To review${p.reviewWhy?': '+esc(p.reviewWhy):''}</span> `:''}${p.soldOut?'<span class="badge b-exp">Sold out at supplier</span> ':''}
         <span class="badge b-${cls}">${lbl}</span></div><div style="text-align:right"><div class="amt" style="font-size:16px">${rupee(p.price)}</div>
@@ -508,6 +510,9 @@ function products(){
   $('#addP').onclick = () => productForm();
   $$('.chip').forEach(b => b.onclick = () => { pFilter = b.dataset.k; products(); });
   botCard();
+  const ra = $('#relAll'); if (ra) ra.onclick = async () => { const ids = list.filter(p=>!p.soldOut&&!p.review&&p.price>9).map(p=>p.id);
+    if (!confirm(`Put ${ids.length} product${ids.length===1?'':'s'} back in the shop for 7 days?`)) return;
+    ra.disabled = true; try { const r = await api('products', {method:'PATCH', body: JSON.stringify({relist: ids})}); PRODUCTS = await api('products'); pFilter = 'live'; products(); toast(`${r.relisted} back in the shop ✨`); } catch(e) { ra.disabled = false; toast(e.message); } };
   $$('[data-p]').forEach(b => b.onclick = () => productForm(PRODUCTS.find(p=>p.id===b.dataset.p)));
 }
 

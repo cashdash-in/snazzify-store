@@ -60,3 +60,19 @@ export async function onRequestDelete({ request, env }) {
   if (id && !del.includes(id)) { del.push(id); await env.STORE.put('products:deleted', JSON.stringify(del.slice(-2000))); }
   return json({ ok: true });
 }
+
+// PATCH /api/admin/products {relist: [ids]} → put expired products back in the shop for another 7 days (one save).
+export async function onRequestPatch({ request, env }) {
+  let b; try { b = await request.json(); } catch { return json({ error: 'Invalid request' }, 400); }
+  const ids = new Set(Array.isArray(b.relist) ? b.relist.slice(0, 300).map(String) : []);
+  if (!ids.size) return json({ error: 'Choose products to relist' }, 400);
+  const cat = await getCatalogue(env);
+  const at = new Date().toISOString();
+  let n = 0;
+  for (const p of cat) {
+    if (!ids.has(p.id) || p.soldOut || p.review || !(p.price > 9)) continue;
+    p.addedAt = at; p.hidden = false; n++;
+  }
+  if (n) await saveCatalogue(env, cat);
+  return json({ ok: true, relisted: n });
+}
