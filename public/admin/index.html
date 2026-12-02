@@ -592,7 +592,7 @@ async function botCard(open = false){
   const el = $('#botCard'); if (!el) return;
   let B; try { B = await api('bot'); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   const b = B.bot, r = B.report;
-  const last = r ? (r.ok ? `Last checked ${ago(new Date(r.at).toISOString())}: ${r.inFeed} in the feed, ${r.added?.length||0} new live, ${r.review?.length||0} new to review${r.gone?.length?', '+r.gone.length+' sold out':''}.` : `Last check failed ${ago(new Date(r.at).toISOString())}: ${esc(r.error)}`) : 'Not checked yet.';
+  const last = r ? (r.ok ? `Last checked ${ago(new Date(r.at).toISOString())}: ${r.inFeed} in the feed, ${r.added?.length||0} new live, ${r.review?.length||0} new to review${r.gone?.length?', '+r.gone.length+' sold out':''}${r.blocked?.length?`, <b style="color:var(--red)">${r.blocked.length} blocked as possible replicas</b> (${r.blocked.map(x=>esc(x.code)).join(', ')})`:''}.` : `Last check failed ${ago(new Date(r.at).toISOString())}: ${esc(r.error)}`) : 'Not checked yet.';
   el.innerHTML = `<div class="sw"><div><b style="font-size:16px">📲 Products from your WhatsApp bot</b><div class="hint" style="margin-top:4px">${b.on?'ON · checks for new products every 15 minutes. ':'OFF. '}${last}</div></div>
       <button class="tg ${b.on?'on':''}" id="bOn" aria-label="Turn WhatsApp bot import on or off"></button></div>
     <details ${open||!b.feed?'open':''}><summary class="hint" style="cursor:pointer;margin-top:6px">Settings</summary>

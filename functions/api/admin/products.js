@@ -1,7 +1,7 @@
 // GET    /api/admin/products          → full catalogue incl. costs, sellers, expired items
 // POST   /api/admin/products {product} → create or update (price auto = (cost+ship)×MARKUP → ends in 9, unless priceManual)
 // DELETE /api/admin/products?id=…      → remove
-import { json, clean, getCatalogue, saveCatalogue, sellPrice } from '../../../lib/util.js';
+import { json, clean, getCatalogue, saveCatalogue, sellPrice, isReplica, counterfeitReason } from '../../../lib/util.js';
 
 const CATS = ['Sarees', 'Suits & Sets', 'Jewellery', 'Bags', 'Accessories', 'Home & Festive', 'Mystery Box'];
 const list = (v, n = 12) => (Array.isArray(v) ? v : String(v || '').split(','))
@@ -27,6 +27,8 @@ export async function onRequestPost({ request, env }) {
   if (!name) return json({ error: 'Please add a product name.' }, 400);
   if (!(price > 0)) return json({ error: 'Please add the seller price or a selling price.' }, 400);
   if (!p.img) return json({ error: 'Please add a photo.' }, 400);
+  const words = `${p.name || ''}\n${Array.isArray(p.details) ? p.details.join('\n') : p.details || ''}\n${existing?.reviewWhy || ''}`;
+  if (!p.hidden && isReplica(words)) return json({ error: counterfeitReason(words) + ' It can stay hidden or be deleted, but it can\'t be published.' }, 400);
 
   const id = existing?.id || 'p' + Date.now().toString(36);
   const prefix = { Sarees: 'SZ', 'Suits & Sets': 'ST', Jewellery: 'JW', Bags: 'BG', Accessories: 'AC', 'Home & Festive': 'HF', 'Mystery Box': 'MB' }[p.cat] || 'SN';
